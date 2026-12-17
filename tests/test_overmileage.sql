@@ -12,4 +12,23 @@ BEGIN
         RAISE EXCEPTION 'Ожидался один штраф 150 × 15';
     END IF;
 END $$;
+
+-- Изменение прайса после бронирования не меняет расчёт при возврате.
+DO $$
+DECLARE
+    trip BIGINT;
+BEGIN
+    INSERT INTO rental.rental_contracts
+        (client_id, initiator_id, vehicle_id, tariff_id, employee_id, pickup_branch_id,
+         return_branch_id, start_date, planned_end_date, start_mileage, trip_mode, status)
+    VALUES (-1,-1,-1,-1,-1,-1,-1,'2027-03-01','2027-03-02',2000,'manual','reserved')
+    RETURNING id INTO trip;
+    UPDATE rental.tariffs SET overmileage_rate = 100 WHERE id = -1;
+    UPDATE rental.rental_contracts SET status = 'active' WHERE id = trip;
+    UPDATE rental.rental_contracts SET status = 'completed', actual_end_date = planned_end_date,
+        end_mileage = 2201 WHERE id = trip;
+    IF (SELECT amount FROM finance.fines WHERE contract_id = trip) IS DISTINCT FROM 15 THEN
+        RAISE EXCEPTION 'Применена неверная цена перепробега';
+    END IF;
+END $$;
 ROLLBACK;

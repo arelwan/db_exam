@@ -18,4 +18,17 @@ BEGIN
         END;
     END IF;
 END $$;
+
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM insurance.claim_status_history WHERE claim_id = -1) <> 2 THEN
+        RAISE EXCEPTION 'Нет истории заявления';
+    END IF;
+    BEGIN
+        UPDATE insurance.insurance_claims SET insurance_id = -2 WHERE id = -1;
+        RAISE EXCEPTION 'Для ДТП принят чужой полис';
+    EXCEPTION WHEN check_violation THEN
+        IF SQLERRM <> 'Полис не покрывает ДТП' THEN RAISE; END IF;
+    END;
+END $$;
 ROLLBACK;
