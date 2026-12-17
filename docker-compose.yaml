@@ -1,0 +1,34 @@
+services:
+  db: # DB
+    image: postgres:17
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U admin -d db_exam"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: always
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: db_exam
+    volumes: # Собачим с волюмом чтоб ничего не стерлось
+      - pg-data:/var/lib/postgresql/data
+
+  gui: # Веб морда
+    image: dpage/pdadmin:latest
+    restart: always
+    ports:
+      - "80:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    volumes: # Собачим с волюмом чтоб ничего не стерлось
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on: # У нас морда не отдельная нам надо чтоб слон стартанулся
+      - db
+
+volumes:
+  pg-data:
+  pgadmin-data:
