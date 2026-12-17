@@ -1,0 +1,438 @@
+@startuml database
+' Вариант 19. Физическая модель после миграции №4.
+skinparam packageTitleAlignment left
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam classAttributeIconSize 0
+skinparam defaultFontName SansSerif
+skinparam defaultFontColor #142F47
+skinparam packageBorderColor #90A4B8
+skinparam packageFontSize 18
+skinparam classBorderColor #547188
+skinparam classFontSize 15
+skinparam classAttributeFontSize 13
+skinparam arrowColor #465E77
+skinparam arrowFontSize 12
+skinparam nodesep 42
+skinparam ranksep 100
+hide methods
+hide circle
+title <size:24>Автопрокат  /  Вариант 19</size>\nФизическая модель PostgreSQL 17    ·    33 таблицы    ·    51 внешний ключ
+caption PK — первичный ключ    •    FK — внешний ключ    •    UQ — уникальное поле    •    ? — допускается NULL\nПунктир — источники представления. Числа у концов связи показывают кратность.
+
+package "clients  /  Клиенты" as pkg_clients #DCF2ED {
+  entity "clients" as clients #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    full_name : text
+    birth_date : date
+    passport_series : char(4) ?
+    passport_number : char(6) ?
+    passport_issuer : text ?
+    <b>UQ</b>  phone : text ?
+    <b>UQ</b>  email : text ?
+    <b>UQ</b>  db_role : name ?
+  }
+  entity "driver_license_categories" as driver_license_categories #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  license_id : bigint
+    <b>FK</b>  category_id : bigint
+  }
+  entity "driver_licenses" as driver_licenses #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK, UQ</b>  client_id : bigint
+    <b>UQ</b>  license_number : text
+    issue_date : date
+    expiry_date : date
+  }
+  entity "guardians_consent" as guardians_consent #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  guardian_client_id : bigint
+    <b>FK</b>  minor_client_id : bigint
+    document_scan_url : text ?
+    approved_at : timestamptz
+    valid_from : timestamptz
+    valid_until : timestamptz
+    revoked_at : timestamptz ?
+    max_trip_amount : numeric(14,2)
+    accepted_terms_version : text
+  }
+  entity "license_categories" as license_categories #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  code : text
+  }
+}
+
+package "infrastructure  /  Филиалы" as pkg_infrastructure #E1E9FD {
+  entity "branches" as branches #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    city : text
+    address : text
+    has_autonomous_dock : boolean
+  }
+  entity "employees" as employees #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  branch_id : bigint
+    full_name : text
+    role : text
+    hire_date : date
+  }
+}
+
+package "fleet  /  Автопарк" as pkg_fleet #D9EFFC {
+  entity "vehicle_categories" as vehicle_categories #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  name : text
+    is_passenger : boolean
+    <b>FK</b>  license_category_id : bigint
+  }
+  entity "vehicle_models" as vehicle_models #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    brand : text
+    model : text
+    <b>FK</b>  category_id : bigint
+    <b>FK</b>  fuel_type_id : bigint
+    autonomy_level : smallint
+    cargo_capacity_kg : integer ?
+  }
+  entity "vehicle_relocations" as vehicle_relocations #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  vehicle_id : bigint
+    origin : text
+    destination : text
+    purpose : text
+    started_at : timestamptz
+    ended_at : timestamptz ?
+    start_mileage : integer
+    end_mileage : integer ?
+  }
+  entity "vehicle_status_history" as vehicle_status_history #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  vehicle_id : bigint
+    status : vehicle_status
+    started_at : timestamptz
+    ended_at : timestamptz ?
+    reason : text ?
+  }
+  entity "vehicles" as vehicles #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  model_id : bigint
+    <b>UQ</b>  plate_number : text
+    <b>UQ</b>  vin : varchar(17)
+    <b>FK</b>  branch_id : bigint
+    current_mileage : integer
+    status : vehicle_status
+    commissioned_at : timestamptz
+  }
+}
+
+package "rental  /  Аренда" as pkg_rental #FFE4AE {
+  entity "contract_tariff_terms" as contract_tariff_terms #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK, UQ</b>  contract_id : bigint
+    billing_type : text
+    rate : numeric(14,2)
+    mileage_limit_per_day : integer ?
+    overmileage_rate : numeric(14,2) ?
+    child_trip : boolean
+    terms_version : text
+    coverage : text ?
+  }
+  entity "rental_contracts" as rental_contracts #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  client_id : bigint
+    <b>FK</b>  vehicle_id : bigint
+    start_date : timestamptz
+    planned_end_date : timestamptz
+    actual_end_date : timestamptz ?
+    total_cost : numeric(14,2) ?
+    <b>FK</b>  passenger_id : bigint ?
+    <b>FK</b>  initiator_id : bigint
+    <b>FK</b>  consent_id : bigint ?
+    accepted_terms_version : text ?
+    <b>FK</b>  tariff_id : bigint
+    <b>FK</b>  employee_id : bigint
+    <b>FK</b>  pickup_branch_id : bigint
+    <b>FK</b>  return_branch_id : bigint
+    start_mileage : integer
+    end_mileage : integer ?
+    trip_mode : text
+    status : text
+  }
+  entity "tariffs" as tariffs #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  name : text
+    <b>FK</b>  category_id : bigint
+    billing_type : text
+    rate : numeric(14,2)
+    mileage_limit_per_day : integer ?
+    overmileage_rate : numeric(14,2) ?
+    child_trip : boolean
+    terms_version : text
+    coverage : text ?
+  }
+}
+
+package "finance  /  Финансы" as pkg_finance #DFF1CF {
+  entity "deposits" as deposits #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK, UQ</b>  contract_id : bigint
+    amount : numeric(14,2)
+    held_at : timestamptz
+    refunded_at : timestamptz ?
+    withheld_amount : numeric(14,2)
+    status : text
+  }
+  entity "fines" as fines #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    reason : text
+    amount : numeric(14,2)
+    issued_at : timestamptz
+    is_paid : boolean
+    <b>FK, UQ</b>  incident_id : bigint ?
+  }
+  entity "payments" as payments #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    <b>FK</b>  fine_id : bigint ?
+    amount : numeric(14,2)
+    payment_date : timestamptz
+    payment_type : text
+    status : text
+  }
+}
+
+package "monitoring  /  Мониторинг" as pkg_monitoring #ECE2FA {
+  entity "cabin_access_logs" as cabin_access_logs #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  incident_id : bigint
+    <b>FK</b>  operator_id : bigint
+    reason : text
+    started_at : timestamptz
+    ended_at : timestamptz ?
+  }
+  entity "guardian_monitoring_sessions" as guardian_monitoring_sessions #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    <b>FK</b>  guardian_client_id : bigint
+    started_at : timestamptz
+    ended_at : timestamptz ?
+  }
+  entity "remote_monitoring_sessions" as remote_monitoring_sessions #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    <b>FK</b>  operator_id : bigint
+    started_at : timestamptz
+    ended_at : timestamptz ?
+    route_destination : text
+    sleep_mode_active : boolean
+    incidents_notes : text ?
+  }
+  entity "vehicle_incidents" as vehicle_incidents #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    incident_type : text
+    detected_at : timestamptz
+    severity : text
+    <b>FK</b>  operator_id : bigint ?
+    reviewed_at : timestamptz ?
+    status : text
+    description : text
+  }
+}
+
+package "maintenance  /  Эксплуатация" as pkg_maintenance #FFE5DA {
+  entity "fuel_cards" as fuel_cards #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  card_number : text
+    provider : text
+    <b>FK</b>  branch_id : bigint
+    issued_at : date
+    expires_at : date
+    monthly_limit : numeric(14,2)
+    status : text
+  }
+  entity "fuel_stations" as fuel_stations #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    name : text
+    address : text
+  }
+  entity "fuel_types" as fuel_types #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  name : text
+    unit : text
+  }
+  entity "maintenance_records" as maintenance_records #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  vehicle_id : bigint
+    <b>FK</b>  employee_id : bigint
+    started_at : timestamptz
+    completed_at : timestamptz ?
+    maintenance_type : text
+    description : text
+    cost : numeric(14,2)
+    next_service_mileage : integer ?
+  }
+  entity "refueling_records" as refueling_records #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  vehicle_id : bigint
+    <b>FK</b>  fuel_card_id : bigint ?
+    <b>FK</b>  employee_id : bigint ?
+    <b>FK</b>  station_id : bigint
+    refueled_at : timestamptz
+    quantity : numeric(12,3)
+    unit_price : numeric(14,2)
+    mileage : integer
+    refueling_mode : text
+  }
+}
+
+package "insurance  /  Страхование" as pkg_insurance #FADFED {
+  entity "accidents" as accidents #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  contract_id : bigint
+    accident_date : timestamptz
+    description : text
+    autopilot_engaged : boolean
+    damage_cost : numeric(14,2)
+  }
+  entity "claim_status_history" as claim_status_history #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  claim_id : bigint
+    status : text
+    changed_at : timestamptz
+  }
+  entity "insurance_claims" as insurance_claims #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  insurance_id : bigint
+    <b>FK</b>  accident_id : bigint
+    <b>UQ</b>  external_id : text
+    submitted_at : timestamptz
+    status : text
+  }
+  entity "insurance_companies" as insurance_companies #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>UQ</b>  name : text
+    <b>UQ</b>  external_id : text ?
+  }
+  entity "insurance_exchange_logs" as insurance_exchange_logs #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  claim_id : bigint
+    direction : text
+    exchanged_at : timestamptz
+    <b>UQ</b>  message_id : text
+    result : text
+  }
+  entity "insurances" as insurances #FFFFFF {
+    <b>PK</b>  id : bigint
+    --
+    <b>FK</b>  vehicle_id : bigint
+    <b>UQ</b>  policy_number : text
+    insurance_type : text
+    valid_from : date
+    valid_to : date
+    <b>FK</b>  company_id : bigint
+  }
+}
+
+package "reporting  /  Отчётность" as pkg_reporting #E2E9F0 {
+  entity "monthly_fleet_utilization" as monthly_fleet_utilization <<VIEW>> #FFFFFF {
+    month_start : date
+    branch_id : bigint
+    vehicle_count : bigint
+    rented_hours : numeric
+    service_hours : numeric
+    available_hours : numeric
+    utilization_pct : numeric
+  }
+}
+
+driver_licenses "1" -- "0..*" driver_license_categories
+license_categories "1" -- "0..*" driver_license_categories
+clients "1" -- "0..1" driver_licenses
+clients "1" -- "0..*" guardians_consent : guardian_client_id
+clients "1" -- "0..*" guardians_consent : minor_client_id
+branches "1" -- "0..*" employees
+license_categories "1" -- "0..*" vehicle_categories
+vehicle_categories "1" -- "0..*" vehicle_models
+fuel_types "1" -- "0..*" vehicle_models
+vehicles "1" -- "0..*" vehicle_relocations
+vehicles "1" -- "0..*" vehicle_status_history
+vehicle_models "1" -- "0..*" vehicles
+branches "1" -- "0..*" vehicles
+rental_contracts "1" -- "0..1" contract_tariff_terms
+clients "1" -- "0..*" rental_contracts : client_id
+vehicles "1" -- "0..*" rental_contracts
+clients "0..1" -- "0..*" rental_contracts : passenger_id
+clients "1" -- "0..*" rental_contracts : initiator_id
+guardians_consent "0..1" -- "0..*" rental_contracts
+tariffs "1" -- "0..*" rental_contracts
+employees "1" -- "0..*" rental_contracts
+branches "1" -- "0..*" rental_contracts : pickup_branch_id
+branches "1" -- "0..*" rental_contracts : return_branch_id
+vehicle_categories "1" -- "0..*" tariffs
+rental_contracts "1" -- "0..1" deposits
+rental_contracts "1" -- "0..*" fines
+vehicle_incidents "0..1" -- "0..1" fines
+rental_contracts "1" -- "0..*" payments
+fines "0..1" -- "0..*" payments
+vehicle_incidents "1" -- "0..*" cabin_access_logs
+employees "1" -- "0..*" cabin_access_logs
+rental_contracts "1" -- "0..*" guardian_monitoring_sessions
+clients "1" -- "0..*" guardian_monitoring_sessions
+rental_contracts "1" -- "0..*" remote_monitoring_sessions
+employees "1" -- "0..*" remote_monitoring_sessions
+rental_contracts "1" -- "0..*" vehicle_incidents
+employees "0..1" -- "0..*" vehicle_incidents
+branches "1" -- "0..*" fuel_cards
+vehicles "1" -- "0..*" maintenance_records
+employees "1" -- "0..*" maintenance_records
+vehicles "1" -- "0..*" refueling_records
+fuel_cards "0..1" -- "0..*" refueling_records
+employees "0..1" -- "0..*" refueling_records
+fuel_stations "1" -- "0..*" refueling_records
+rental_contracts "1" -- "0..*" accidents
+insurance_claims "1" -- "0..*" claim_status_history
+insurances "1" -- "0..*" insurance_claims
+accidents "1" -- "0..*" insurance_claims
+insurance_claims "1" -- "0..*" insurance_exchange_logs
+vehicles "1" -- "0..*" insurances
+insurance_companies "1" -- "0..*" insurances
+
+vehicles ..> monthly_fleet_utilization
+rental_contracts ..> monthly_fleet_utilization
+maintenance_records ..> monthly_fleet_utilization
+@enduml
