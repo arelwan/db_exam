@@ -242,4 +242,87 @@ CREATE TRIGGER access_check BEFORE INSERT OR UPDATE ON monitoring.guardian_monit
 FOR EACH ROW EXECUTE FUNCTION monitoring.check_access();
 CREATE TRIGGER access_check BEFORE INSERT OR UPDATE ON monitoring.cabin_access_logs
 FOR EACH ROW EXECUTE FUNCTION monitoring.check_access();
+
+-- Единый календарь по Москве. Пересечение диапазонов обрезает аренду и ТО по месяцу.
+CREATE VIEW reporting.monthly_fleet_utilization AS
+WITH periods AS (
+    SELECT v.id, v.branch_id, m::DATE AS month_start,
+           tstzrange(greatest(v.commissioned_at, m AT TIME ZONE 'Europe/Moscow'),
+                     least(now(), (m + INTERVAL '1 month') AT TIME ZONE 'Europe/Moscow')) AS span
+    FROM fleet.vehicles v
+    CROSS JOIN LATERAL generate_series(
+        date_trunc('month', v.commissioned_at AT TIME ZONE 'Europe/Moscow'),
+        now() AT TIME ZONE 'Europe/Moscow', INTERVAL '1 month'
+    ) m
+    WHERE v.commissioned_at < now()
+), durations AS (
+    SELECT p.*,
+        COALESCE((SELECT sum(upper(part) - lower(part))
+            FROM rental.rental_contracts c
+            CROSS JOIN LATERAL (SELECT p.span * tstzrange(c.start_date, c.actual_end_date) AS part) r
+            WHERE c.vehicle_id = p.id AND c.status IN ('active','completed','terminated')
+        ), INTERVAL '0') AS rented,
+        COALESCE((SELECT sum(upper(part) - lower(part))
+            FROM maintenance.maintenance_records s
+            CROSS JOIN LATERAL (SELECT p.span * tstzrange(s.started_at, s.completed_at) AS part) r
+            WHERE s.vehicle_id = p.id
+        ), INTERVAL '0') AS service
+    FROM periods p
+), totals AS (
+    SELECT month_start, branch_id, count(*) AS vehicle_count,
+           sum(extract(epoch FROM rented)) / 3600 AS rented_hours,
+           sum(extract(epoch FROM service)) / 3600 AS service_hours,
+           sum(extract(epoch FROM upper(span) - lower(span) - service)) / 3600 AS available_hours
+    FROM durations GROUP BY month_start, branch_id
+)
+SELECT *, round(100 * rented_hours / NULLIF(available_hours, 0), 2) AS utilization_pct
+FROM totals;
+
+-- Роли существуют на уровне кластера. Клиентам не выдаётся право менять привязку.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'exam_renter') THEN
+        CREATE ROLE exam_renter NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'exam_client_demo') THEN
+        CREATE ROLE exam_client_demo NOLOGIN IN ROLE exam_renter;
+    END IF;
+END $$;
+ALTER TABLE clients.clients ADD COLUMN db_role NAME UNIQUE;
+COMMENT ON COLUMN clients.clients.db_role IS 'Имя роли, связанной с клиентом администратором';
+
+GRANT USAGE ON SCHEMA clients, rental, finance, monitoring TO exam_renter;
+ALTER TABLE clients.clients ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_profile ON clients.clients FOR SELECT TO exam_renter USING (db_role = current_user);
+GRANT SELECT ON clients.clients TO exam_renter;
+
+ALTER TABLE rental.rental_contracts ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_trips ON rental.rental_contracts FOR SELECT TO exam_renter
+    USING (client_id IN (SELECT id FROM clients.clients));
+GRANT SELECT ON rental.rental_contracts TO exam_renter;
+
+ALTER TABLE finance.fines ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_contract ON finance.fines FOR SELECT TO exam_renter
+    USING (contract_id IN (SELECT id FROM rental.rental_contracts));
+GRANT SELECT ON finance.fines TO exam_renter;
+
+ALTER TABLE finance.deposits ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_contract ON finance.deposits FOR SELECT TO exam_renter
+    USING (contract_id IN (SELECT id FROM rental.rental_contracts));
+GRANT SELECT ON finance.deposits TO exam_renter;
+
+ALTER TABLE finance.payments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_contract ON finance.payments FOR SELECT TO exam_renter
+    USING (contract_id IN (SELECT id FROM rental.rental_contracts));
+GRANT SELECT ON finance.payments TO exam_renter;
+
+ALTER TABLE rental.contract_tariff_terms ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_contract ON rental.contract_tariff_terms FOR SELECT TO exam_renter
+    USING (contract_id IN (SELECT id FROM rental.rental_contracts));
+GRANT SELECT ON rental.contract_tariff_terms TO exam_renter;
+
+ALTER TABLE monitoring.guardian_monitoring_sessions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_contract ON monitoring.guardian_monitoring_sessions FOR SELECT TO exam_renter
+    USING (contract_id IN (SELECT id FROM rental.rental_contracts));
+GRANT SELECT ON monitoring.guardian_monitoring_sessions TO exam_renter;
 COMMIT;
