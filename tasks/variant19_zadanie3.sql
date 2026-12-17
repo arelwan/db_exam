@@ -139,4 +139,107 @@ END $$;
 
 CREATE TRIGGER validate_trip BEFORE INSERT OR UPDATE ON rental.rental_contracts
 FOR EACH ROW EXECUTE FUNCTION rental.check_trip();
+
+CREATE FUNCTION rental.finish_trip() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    terms rental.contract_tariff_terms%ROWTYPE;
+    days_used INTEGER;
+    excess INTEGER;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO rental.contract_tariff_terms
+            (contract_id, billing_type, rate, mileage_limit_per_day, overmileage_rate,
+             child_trip, terms_version, coverage)
+        SELECT NEW.id, billing_type, rate, mileage_limit_per_day, overmileage_rate,
+               child_trip, terms_version, coverage
+        FROM rental.tariffs WHERE id = NEW.tariff_id;
+    ELSIF NEW.status = OLD.status THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.status = 'active' THEN
+        UPDATE fleet.vehicles SET status = 'rented' WHERE id = NEW.vehicle_id;
+    ELSIF NEW.status IN ('completed','terminated') THEN
+        SELECT * INTO STRICT terms FROM rental.contract_tariff_terms WHERE contract_id = NEW.id;
+        days_used := ceil(extract(epoch FROM NEW.actual_end_date - NEW.start_date) / 86400);
+        excess := NEW.end_mileage - NEW.start_mileage - days_used * terms.mileage_limit_per_day;
+        IF excess > 0 THEN
+            INSERT INTO finance.fines(contract_id, reason, amount, issued_at)
+            VALUES (NEW.id, 'overmileage', excess * terms.overmileage_rate, NEW.actual_end_date);
+        END IF;
+        UPDATE fleet.vehicles
+        SET current_mileage = greatest(current_mileage, NEW.end_mileage),
+            status = CASE WHEN OLD.status = 'active' THEN 'available' ELSE status END
+        WHERE id = NEW.vehicle_id;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER settle_trip AFTER INSERT OR UPDATE ON rental.rental_contracts
+FOR EACH ROW EXECUTE FUNCTION rental.finish_trip();
+
+CREATE FUNCTION finance.verify_charge() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'fines' THEN
+        IF NEW.incident_id IS NOT NULL AND NOT EXISTS (
+            SELECT FROM monitoring.vehicle_incidents WHERE id = NEW.incident_id
+              AND contract_id = NEW.contract_id AND status = 'confirmed'
+        ) THEN RAISE EXCEPTION 'Нарушение не подтверждено' USING ERRCODE = '23514'; END IF;
+    ELSIF NEW.fine_id IS NOT NULL THEN
+        IF NOT EXISTS (SELECT FROM finance.fines WHERE id = NEW.fine_id
+                       AND contract_id = NEW.contract_id AND amount = NEW.amount
+                       AND (reason = 'overmileage') = (NEW.payment_type = 'overmileage')) THEN
+            RAISE EXCEPTION 'Платёж не соответствует штрафу' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER verify_incident BEFORE INSERT OR UPDATE ON finance.fines
+FOR EACH ROW EXECUTE FUNCTION finance.verify_charge();
+CREATE TRIGGER verify_payment BEFORE INSERT OR UPDATE ON finance.payments
+FOR EACH ROW EXECUTE FUNCTION finance.verify_charge();
+CREATE UNIQUE INDEX paid_once ON finance.payments(fine_id) WHERE status = 'paid';
+
+CREATE FUNCTION finance.sync_payment() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE finance.fines f SET is_paid = EXISTS (
+        SELECT FROM finance.payments WHERE fine_id = f.id AND status = 'paid'
+    ) WHERE f.id IN (OLD.fine_id, NEW.fine_id);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER sync_paid AFTER INSERT OR UPDATE OR DELETE ON finance.payments
+FOR EACH ROW EXECUTE FUNCTION finance.sync_payment();
+
+CREATE FUNCTION monitoring.check_access() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'guardian_monitoring_sessions' THEN
+        IF NOT EXISTS (
+            SELECT FROM rental.rental_contracts c
+            JOIN rental.contract_tariff_terms t ON t.contract_id = c.id
+            WHERE c.id = NEW.contract_id AND c.client_id = NEW.guardian_client_id
+              AND t.child_trip AND NEW.started_at >= c.start_date
+              AND COALESCE(NEW.ended_at, NEW.started_at) <= COALESCE(c.actual_end_date, c.planned_end_date)
+        ) THEN RAISE EXCEPTION 'Нет доступа представителя' USING ERRCODE = '23514'; END IF;
+    ELSE
+        IF NOT EXISTS (SELECT FROM infrastructure.employees
+                       WHERE id = NEW.operator_id AND role = 'remote_operator') THEN
+            RAISE EXCEPTION 'Требуется диспетчер' USING ERRCODE = '23514';
+        END IF;
+        IF TG_TABLE_NAME = 'cabin_access_logs' THEN
+            IF NOT EXISTS (SELECT FROM monitoring.vehicle_incidents
+                           WHERE id = NEW.incident_id AND detected_at <= NEW.started_at
+                           AND (reviewed_at IS NULL OR reviewed_at >= NEW.started_at)
+                           AND (operator_id IS NULL OR operator_id = NEW.operator_id)) THEN
+                RAISE EXCEPTION 'Нет основания для доступа' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER access_check BEFORE INSERT OR UPDATE ON monitoring.remote_monitoring_sessions
+FOR EACH ROW EXECUTE FUNCTION monitoring.check_access();
+CREATE TRIGGER access_check BEFORE INSERT OR UPDATE ON monitoring.guardian_monitoring_sessions
+FOR EACH ROW EXECUTE FUNCTION monitoring.check_access();
+CREATE TRIGGER access_check BEFORE INSERT OR UPDATE ON monitoring.cabin_access_logs
+FOR EACH ROW EXECUTE FUNCTION monitoring.check_access();
 COMMIT;
