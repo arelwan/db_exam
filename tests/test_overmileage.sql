@@ -27,8 +27,20 @@ BEGIN
     UPDATE rental.rental_contracts SET status = 'active' WHERE id = trip;
     UPDATE rental.rental_contracts SET status = 'completed', actual_end_date = planned_end_date,
         end_mileage = 2201 WHERE id = trip;
+    IF (SELECT total_cost FROM rental.rental_contracts WHERE id = trip) IS DISTINCT FROM 3000 THEN
+        RAISE EXCEPTION 'Не рассчитана суточная стоимость аренды';
+    END IF;
     IF (SELECT amount FROM finance.fines WHERE contract_id = trip) IS DISTINCT FROM 15 THEN
         RAISE EXCEPTION 'Применена неверная цена перепробега';
+    END IF;
+END $$;
+
+-- Сверяем завершённые поездки с контрольными значениями трёх тарифов.
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM rental.rental_contracts
+        WHERE (id, total_cost) IN ((-1,9000),(-2,450),(-3,9600),(-4,1000))) <> 4 THEN
+        RAISE EXCEPTION 'Ошибка проверки тарифов';
     END IF;
 END $$;
 ROLLBACK;

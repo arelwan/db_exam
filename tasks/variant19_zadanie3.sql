@@ -325,4 +325,33 @@ ALTER TABLE monitoring.guardian_monitoring_sessions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own_contract ON monitoring.guardian_monitoring_sessions FOR SELECT TO exam_renter
     USING (contract_id IN (SELECT id FROM rental.rental_contracts));
 GRANT SELECT ON monitoring.guardian_monitoring_sessions TO exam_renter;
+-- Начатые часы и сутки округляем вверх. Штрафы учитываются отдельно.
+CREATE FUNCTION rental.calculate_cost() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    unit_name TEXT;
+    price NUMERIC;
+    seconds_used NUMERIC;
+BEGIN
+    IF NEW.status NOT IN ('completed','terminated') OR
+       (TG_OP = 'UPDATE' AND OLD.status = NEW.status) THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        SELECT billing_type, rate INTO STRICT unit_name, price
+        FROM rental.tariffs WHERE id = NEW.tariff_id;
+    ELSE
+        SELECT billing_type, rate INTO STRICT unit_name, price
+        FROM rental.contract_tariff_terms WHERE contract_id = NEW.id;
+    END IF;
+    seconds_used := extract(epoch FROM NEW.actual_end_date - NEW.start_date);
+    NEW.total_cost := price * CASE unit_name
+        WHEN 'daily' THEN ceil(seconds_used / 86400)
+        WHEN 'hourly' THEN ceil(seconds_used / 3600)
+        WHEN 'per_km' THEN NEW.end_mileage - NEW.start_mileage
+    END;
+    RETURN NEW;
+END $$;
+
+CREATE TRIGGER price_on_return BEFORE INSERT OR UPDATE ON rental.rental_contracts
+FOR EACH ROW EXECUTE FUNCTION rental.calculate_cost();
 COMMIT;
