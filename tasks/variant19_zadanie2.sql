@@ -346,4 +346,126 @@ COMMENT ON COLUMN finance.payments.payment_type IS 'Назначение';
 COMMENT ON COLUMN finance.payments.status IS 'Состояние';
 
 
+CREATE TABLE maintenance.maintenance_records (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT maintenance_records_pk PRIMARY KEY,
+    vehicle_id BIGINT CONSTRAINT maintenance_records_vehicle_id_fk REFERENCES fleet.vehicles(id) NOT NULL,
+    employee_id BIGINT CONSTRAINT maintenance_records_employee_id_fk REFERENCES infrastructure.employees(id) NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    completed_at TIMESTAMPTZ CONSTRAINT maintenance_records_completed_at_ck CHECK (completed_at > started_at),
+    maintenance_type TEXT NOT NULL,
+    description TEXT NOT NULL,
+    cost NUMERIC(14,2) NOT NULL CONSTRAINT maintenance_records_cost_ck CHECK (cost >= 0),
+    next_service_mileage INTEGER CONSTRAINT maintenance_records_next_service_mileage_ck CHECK (next_service_mileage >= 0),
+    CONSTRAINT service_period EXCLUDE USING gist (vehicle_id WITH =, tstzrange(started_at, completed_at) WITH &&)
+);
+COMMENT ON TABLE maintenance.maintenance_records IS 'ТО и ремонт';
+COMMENT ON COLUMN maintenance.maintenance_records.id IS 'Идентификатор записи';
+COMMENT ON COLUMN maintenance.maintenance_records.vehicle_id IS 'Машина';
+COMMENT ON COLUMN maintenance.maintenance_records.employee_id IS 'Механик';
+COMMENT ON COLUMN maintenance.maintenance_records.started_at IS 'Начало';
+COMMENT ON COLUMN maintenance.maintenance_records.completed_at IS 'Завершение';
+COMMENT ON COLUMN maintenance.maintenance_records.maintenance_type IS 'Тип работ';
+COMMENT ON COLUMN maintenance.maintenance_records.description IS 'Описание';
+COMMENT ON COLUMN maintenance.maintenance_records.cost IS 'Расходы';
+COMMENT ON COLUMN maintenance.maintenance_records.next_service_mileage IS 'Плановый пробег';
+
+CREATE TABLE maintenance.fuel_cards (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT fuel_cards_pk PRIMARY KEY,
+    card_number TEXT NOT NULL CONSTRAINT fuel_cards_card_number_uq UNIQUE,
+    provider TEXT NOT NULL,
+    branch_id BIGINT CONSTRAINT fuel_cards_branch_id_fk REFERENCES infrastructure.branches(id) NOT NULL,
+    issued_at DATE NOT NULL,
+    expires_at DATE NOT NULL CONSTRAINT fuel_cards_expires_at_ck CHECK (expires_at > issued_at),
+    monthly_limit NUMERIC(14,2) NOT NULL CONSTRAINT fuel_cards_monthly_limit_ck CHECK (monthly_limit > 0),
+    status TEXT NOT NULL CONSTRAINT fuel_cards_status_ck CHECK (status IN ('active','blocked','expired'))
+);
+COMMENT ON TABLE maintenance.fuel_cards IS 'Топливные карты';
+COMMENT ON COLUMN maintenance.fuel_cards.id IS 'Идентификатор записи';
+COMMENT ON COLUMN maintenance.fuel_cards.card_number IS 'Номер';
+COMMENT ON COLUMN maintenance.fuel_cards.provider IS 'Поставщик';
+COMMENT ON COLUMN maintenance.fuel_cards.branch_id IS 'Филиал';
+COMMENT ON COLUMN maintenance.fuel_cards.issued_at IS 'Выдача';
+COMMENT ON COLUMN maintenance.fuel_cards.expires_at IS 'Срок';
+COMMENT ON COLUMN maintenance.fuel_cards.monthly_limit IS 'Лимит расходов';
+COMMENT ON COLUMN maintenance.fuel_cards.status IS 'Состояние';
+
+CREATE TABLE maintenance.fuel_stations (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT fuel_stations_pk PRIMARY KEY,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL
+);
+COMMENT ON TABLE maintenance.fuel_stations IS 'Станции';
+COMMENT ON COLUMN maintenance.fuel_stations.id IS 'Идентификатор записи';
+COMMENT ON COLUMN maintenance.fuel_stations.name IS 'Название';
+COMMENT ON COLUMN maintenance.fuel_stations.address IS 'Местоположение';
+
+CREATE TABLE maintenance.refueling_records (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT refueling_records_pk PRIMARY KEY,
+    vehicle_id BIGINT CONSTRAINT refueling_records_vehicle_id_fk REFERENCES fleet.vehicles(id) NOT NULL,
+    fuel_card_id BIGINT CONSTRAINT refueling_records_fuel_card_id_fk REFERENCES maintenance.fuel_cards(id),
+    employee_id BIGINT CONSTRAINT refueling_records_employee_id_fk REFERENCES infrastructure.employees(id),
+    station_id BIGINT CONSTRAINT refueling_records_station_id_fk REFERENCES maintenance.fuel_stations(id) NOT NULL,
+    refueled_at TIMESTAMPTZ NOT NULL,
+    quantity NUMERIC(12,3) NOT NULL CONSTRAINT refueling_records_quantity_ck CHECK (quantity > 0),
+    unit_price NUMERIC(14,2) NOT NULL CONSTRAINT refueling_records_unit_price_ck CHECK (unit_price > 0),
+    mileage INTEGER NOT NULL CONSTRAINT refueling_records_mileage_ck CHECK (mileage >= 0),
+    refueling_mode TEXT NOT NULL CONSTRAINT refueling_records_refueling_mode_ck CHECK (refueling_mode IN ('manual','automatic')),
+    CONSTRAINT attendant CHECK (employee_id IS NOT NULL OR refueling_mode = 'automatic')
+);
+COMMENT ON TABLE maintenance.refueling_records IS 'Заправки и зарядки';
+COMMENT ON COLUMN maintenance.refueling_records.id IS 'Идентификатор записи';
+COMMENT ON COLUMN maintenance.refueling_records.vehicle_id IS 'Транспорт';
+COMMENT ON COLUMN maintenance.refueling_records.fuel_card_id IS 'Карта';
+COMMENT ON COLUMN maintenance.refueling_records.employee_id IS 'Сотрудник';
+COMMENT ON COLUMN maintenance.refueling_records.station_id IS 'Станция';
+COMMENT ON COLUMN maintenance.refueling_records.refueled_at IS 'Дата';
+COMMENT ON COLUMN maintenance.refueling_records.quantity IS 'Объём в единицах топлива модели';
+COMMENT ON COLUMN maintenance.refueling_records.unit_price IS 'Цена единицы';
+COMMENT ON COLUMN maintenance.refueling_records.mileage IS 'Пробег';
+COMMENT ON COLUMN maintenance.refueling_records.refueling_mode IS 'Режим';
+
+CREATE TABLE insurance.insurances (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT insurances_pk PRIMARY KEY,
+    vehicle_id BIGINT CONSTRAINT insurances_vehicle_id_fk REFERENCES fleet.vehicles(id) NOT NULL,
+    policy_number TEXT NOT NULL CONSTRAINT insurances_policy_number_uq UNIQUE,
+    company_name TEXT NOT NULL,
+    insurance_type TEXT NOT NULL,
+    valid_from DATE NOT NULL,
+    valid_to DATE NOT NULL CONSTRAINT insurances_valid_to_ck CHECK (valid_to >= valid_from)
+);
+COMMENT ON TABLE insurance.insurances IS 'Полисы';
+COMMENT ON COLUMN insurance.insurances.id IS 'Идентификатор записи';
+COMMENT ON COLUMN insurance.insurances.vehicle_id IS 'Машина';
+COMMENT ON COLUMN insurance.insurances.policy_number IS 'Номер';
+COMMENT ON COLUMN insurance.insurances.company_name IS 'Страховщик до миграции';
+COMMENT ON COLUMN insurance.insurances.insurance_type IS 'Вид страхования';
+COMMENT ON COLUMN insurance.insurances.valid_from IS 'Начало';
+COMMENT ON COLUMN insurance.insurances.valid_to IS 'Окончание';
+
+CREATE TABLE insurance.accidents (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT accidents_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT accidents_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL,
+    accident_date TIMESTAMPTZ NOT NULL,
+    description TEXT NOT NULL,
+    autopilot_engaged BOOLEAN NOT NULL,
+    damage_cost NUMERIC(14,2) NOT NULL CONSTRAINT accidents_damage_cost_ck CHECK (damage_cost >= 0)
+);
+COMMENT ON TABLE insurance.accidents IS 'ДТП во время аренды';
+COMMENT ON COLUMN insurance.accidents.id IS 'Идентификатор записи';
+COMMENT ON COLUMN insurance.accidents.contract_id IS 'Договор определяет машину';
+COMMENT ON COLUMN insurance.accidents.accident_date IS 'Дата';
+COMMENT ON COLUMN insurance.accidents.description IS 'Обстоятельства';
+COMMENT ON COLUMN insurance.accidents.autopilot_engaged IS 'Автопилот';
+COMMENT ON COLUMN insurance.accidents.damage_cost IS 'Ущерб';
+
+CREATE INDEX contracts_by_client ON rental.rental_contracts(client_id, start_date);
+CREATE INDEX payments_by_contract ON finance.payments(contract_id, payment_date);
+CREATE INDEX fines_by_contract ON finance.fines(contract_id);
+CREATE INDEX policies_by_vehicle ON insurance.insurances(vehicle_id, valid_to);
+CREATE INDEX vehicles_by_branch ON fleet.vehicles(branch_id, status);
+CREATE INDEX incidents_by_contract ON monitoring.vehicle_incidents(contract_id, detected_at);
+CREATE INDEX fuel_by_vehicle ON maintenance.refueling_records(vehicle_id, refueled_at);
+COMMENT ON COLUMN rental.rental_contracts.initiator_id IS 'Кто оформил заказ';
+COMMENT ON COLUMN rental.rental_contracts.consent_id IS 'Основание самостоятельного заказа ребёнком';
+COMMENT ON COLUMN fleet.vehicles.commissioned_at IS 'Начало учёта в доступном времени';
 COMMIT;
