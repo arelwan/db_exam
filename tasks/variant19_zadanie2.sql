@@ -171,4 +171,179 @@ COMMENT ON COLUMN fleet.vehicle_relocations.ended_at IS 'Прибытие';
 COMMENT ON COLUMN fleet.vehicle_relocations.start_mileage IS 'Пробег на выезде';
 COMMENT ON COLUMN fleet.vehicle_relocations.end_mileage IS 'Пробег при прибытии';
 
+CREATE TABLE rental.tariffs (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT tariffs_pk PRIMARY KEY,
+    name TEXT NOT NULL CONSTRAINT tariffs_name_uq UNIQUE,
+    category_id BIGINT CONSTRAINT tariffs_category_id_fk REFERENCES fleet.vehicle_categories(id) NOT NULL,
+    billing_type TEXT NOT NULL CONSTRAINT tariffs_billing_type_ck CHECK (billing_type IN ('daily','hourly','per_km')),
+    rate NUMERIC(14,2) NOT NULL CONSTRAINT tariffs_rate_ck CHECK (rate > 0),
+    mileage_limit_per_day INTEGER CONSTRAINT tariffs_mileage_limit_per_day_ck CHECK (mileage_limit_per_day > 0),
+    overmileage_rate NUMERIC(14,2) CONSTRAINT tariffs_overmileage_rate_ck CHECK (overmileage_rate > 0),
+    child_trip BOOLEAN NOT NULL DEFAULT FALSE,
+    terms_version TEXT NOT NULL,
+    coverage TEXT,
+    CONSTRAINT tariff_limits CHECK ((mileage_limit_per_day IS NULL) = (overmileage_rate IS NULL)),
+    CONSTRAINT tariff_cover CHECK (NOT child_trip OR coverage IS NOT NULL)
+);
+COMMENT ON TABLE rental.tariffs IS 'Тарифы';
+COMMENT ON COLUMN rental.tariffs.id IS 'Идентификатор записи';
+COMMENT ON COLUMN rental.tariffs.name IS 'Название';
+COMMENT ON COLUMN rental.tariffs.category_id IS 'Категория машины';
+COMMENT ON COLUMN rental.tariffs.billing_type IS 'Единица расчёта';
+COMMENT ON COLUMN rental.tariffs.rate IS 'Цена единицы';
+COMMENT ON COLUMN rental.tariffs.mileage_limit_per_day IS 'Суточный лимит';
+COMMENT ON COLUMN rental.tariffs.overmileage_rate IS 'Цена лишнего км';
+COMMENT ON COLUMN rental.tariffs.child_trip IS 'Детский тариф';
+COMMENT ON COLUMN rental.tariffs.terms_version IS 'Редакция оферты';
+COMMENT ON COLUMN rental.tariffs.coverage IS 'Условия страхового покрытия';
+
+ALTER TABLE rental.rental_contracts
+    ADD COLUMN passenger_id BIGINT REFERENCES clients.clients,
+    ADD COLUMN initiator_id BIGINT NOT NULL REFERENCES clients.clients,
+    ADD COLUMN consent_id BIGINT REFERENCES clients.guardians_consent,
+    ADD COLUMN accepted_terms_version TEXT,
+    ADD COLUMN tariff_id BIGINT NOT NULL REFERENCES rental.tariffs,
+    ADD COLUMN employee_id BIGINT NOT NULL REFERENCES infrastructure.employees,
+    ADD COLUMN pickup_branch_id BIGINT NOT NULL REFERENCES infrastructure.branches,
+    ADD COLUMN return_branch_id BIGINT NOT NULL REFERENCES infrastructure.branches,
+    ADD COLUMN start_mileage INTEGER NOT NULL CHECK (start_mileage >= 0),
+    ADD COLUMN end_mileage INTEGER CHECK (end_mileage >= start_mileage),
+    ADD COLUMN trip_mode TEXT NOT NULL CHECK (trip_mode IN ('manual','autonomous_passenger','autonomous_cargo')),
+    ADD COLUMN status TEXT NOT NULL CHECK (status IN ('reserved','active','completed','cancelled','terminated')),
+    ADD CONSTRAINT return_fields CHECK (
+        (status IN ('completed','terminated')) = (actual_end_date IS NOT NULL)
+        AND (actual_end_date IS NULL) = (end_mileage IS NULL)
+    ),
+    ADD CONSTRAINT unique_booking EXCLUDE USING gist (
+        vehicle_id WITH =,
+        tstzrange(start_date, COALESCE(actual_end_date, planned_end_date)) WITH &&
+    ) WHERE (status <> 'cancelled');
+
+CREATE TABLE rental.contract_tariff_terms (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT contract_tariff_terms_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT contract_tariff_terms_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL CONSTRAINT contract_tariff_terms_contract_id_uq UNIQUE,
+    billing_type TEXT NOT NULL CONSTRAINT contract_tariff_terms_billing_type_ck CHECK (billing_type IN ('daily','hourly','per_km')),
+    rate NUMERIC(14,2) NOT NULL CONSTRAINT contract_tariff_terms_rate_ck CHECK (rate > 0),
+    mileage_limit_per_day INTEGER CONSTRAINT contract_tariff_terms_mileage_limit_per_day_ck CHECK (mileage_limit_per_day > 0),
+    overmileage_rate NUMERIC(14,2) CONSTRAINT contract_tariff_terms_overmileage_rate_ck CHECK (overmileage_rate > 0),
+    child_trip BOOLEAN NOT NULL DEFAULT FALSE,
+    terms_version TEXT NOT NULL,
+    coverage TEXT,
+    CONSTRAINT snapshot_limits CHECK ((mileage_limit_per_day IS NULL) = (overmileage_rate IS NULL)),
+    CONSTRAINT snapshot_cover CHECK (NOT child_trip OR coverage IS NOT NULL)
+);
+COMMENT ON TABLE rental.contract_tariff_terms IS 'Условия на момент заказа';
+COMMENT ON COLUMN rental.contract_tariff_terms.id IS 'Идентификатор записи';
+COMMENT ON COLUMN rental.contract_tariff_terms.contract_id IS 'Договор';
+COMMENT ON COLUMN rental.contract_tariff_terms.billing_type IS 'Единица расчёта';
+COMMENT ON COLUMN rental.contract_tariff_terms.rate IS 'Цена единицы';
+COMMENT ON COLUMN rental.contract_tariff_terms.mileage_limit_per_day IS 'Суточный лимит';
+COMMENT ON COLUMN rental.contract_tariff_terms.overmileage_rate IS 'Цена лишнего км';
+COMMENT ON COLUMN rental.contract_tariff_terms.child_trip IS 'Детский тариф';
+COMMENT ON COLUMN rental.contract_tariff_terms.terms_version IS 'Редакция оферты';
+COMMENT ON COLUMN rental.contract_tariff_terms.coverage IS 'Условия страхового покрытия';
+
+ALTER TABLE finance.deposits
+    ADD COLUMN held_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ADD COLUMN refunded_at TIMESTAMPTZ CHECK (refunded_at >= held_at),
+    ADD COLUMN withheld_amount NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (withheld_amount BETWEEN 0 AND amount),
+    ADD COLUMN status TEXT NOT NULL DEFAULT 'held' CHECK (status IN ('held','refunded','withheld'));
+
+CREATE TABLE monitoring.remote_monitoring_sessions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT remote_monitoring_sessions_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT remote_monitoring_sessions_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL,
+    operator_id BIGINT CONSTRAINT remote_monitoring_sessions_operator_id_fk REFERENCES infrastructure.employees(id) NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ CONSTRAINT remote_monitoring_sessions_ended_at_ck CHECK (ended_at >= started_at),
+    route_destination TEXT NOT NULL,
+    sleep_mode_active BOOLEAN NOT NULL DEFAULT FALSE,
+    incidents_notes TEXT
+);
+COMMENT ON TABLE monitoring.remote_monitoring_sessions IS 'Наблюдение за телеметрией';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.id IS 'Идентификатор записи';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.contract_id IS 'Договор';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.operator_id IS 'Диспетчер';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.started_at IS 'Начало';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.ended_at IS 'Конец';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.route_destination IS 'Маршрут';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.sleep_mode_active IS 'Режим сна';
+COMMENT ON COLUMN monitoring.remote_monitoring_sessions.incidents_notes IS 'Примечание';
+
+CREATE TABLE monitoring.guardian_monitoring_sessions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT guardian_monitoring_sessions_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT guardian_monitoring_sessions_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL,
+    guardian_client_id BIGINT CONSTRAINT guardian_monitoring_sessions_guardian_client_id_fk REFERENCES clients.clients(id) NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ CONSTRAINT guardian_monitoring_sessions_ended_at_ck CHECK (ended_at >= started_at)
+);
+COMMENT ON TABLE monitoring.guardian_monitoring_sessions IS 'Доступ представителя к салону';
+COMMENT ON COLUMN monitoring.guardian_monitoring_sessions.id IS 'Идентификатор записи';
+COMMENT ON COLUMN monitoring.guardian_monitoring_sessions.contract_id IS 'Договор';
+COMMENT ON COLUMN monitoring.guardian_monitoring_sessions.guardian_client_id IS 'Представитель';
+COMMENT ON COLUMN monitoring.guardian_monitoring_sessions.started_at IS 'Начало';
+COMMENT ON COLUMN monitoring.guardian_monitoring_sessions.ended_at IS 'Конец';
+
+CREATE TABLE monitoring.vehicle_incidents (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT vehicle_incidents_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT vehicle_incidents_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL,
+    incident_type TEXT NOT NULL,
+    detected_at TIMESTAMPTZ NOT NULL,
+    severity TEXT NOT NULL,
+    operator_id BIGINT CONSTRAINT vehicle_incidents_operator_id_fk REFERENCES infrastructure.employees(id),
+    reviewed_at TIMESTAMPTZ CONSTRAINT vehicle_incidents_reviewed_at_ck CHECK (reviewed_at >= detected_at),
+    status TEXT NOT NULL CONSTRAINT vehicle_incidents_status_ck CHECK (status IN ('pending','confirmed','dismissed')),
+    description TEXT NOT NULL,
+    CONSTRAINT reviewed CHECK (status = 'pending' OR (reviewed_at IS NOT NULL AND operator_id IS NOT NULL))
+);
+COMMENT ON TABLE monitoring.vehicle_incidents IS 'Сигналы системы';
+COMMENT ON COLUMN monitoring.vehicle_incidents.id IS 'Идентификатор записи';
+COMMENT ON COLUMN monitoring.vehicle_incidents.contract_id IS 'Договор';
+COMMENT ON COLUMN monitoring.vehicle_incidents.incident_type IS 'Событие';
+COMMENT ON COLUMN monitoring.vehicle_incidents.detected_at IS 'Время события';
+COMMENT ON COLUMN monitoring.vehicle_incidents.severity IS 'Критичность';
+COMMENT ON COLUMN monitoring.vehicle_incidents.operator_id IS 'Диспетчер';
+COMMENT ON COLUMN monitoring.vehicle_incidents.reviewed_at IS 'Проверка';
+COMMENT ON COLUMN monitoring.vehicle_incidents.status IS 'Решение';
+COMMENT ON COLUMN monitoring.vehicle_incidents.description IS 'Описание';
+
+CREATE TABLE monitoring.cabin_access_logs (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT cabin_access_logs_pk PRIMARY KEY,
+    incident_id BIGINT CONSTRAINT cabin_access_logs_incident_id_fk REFERENCES monitoring.vehicle_incidents(id) NOT NULL,
+    operator_id BIGINT CONSTRAINT cabin_access_logs_operator_id_fk REFERENCES infrastructure.employees(id) NOT NULL,
+    reason TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ CONSTRAINT cabin_access_logs_ended_at_ck CHECK (ended_at >= started_at)
+);
+COMMENT ON TABLE monitoring.cabin_access_logs IS 'Экстренный доступ оператора';
+COMMENT ON COLUMN monitoring.cabin_access_logs.id IS 'Идентификатор записи';
+COMMENT ON COLUMN monitoring.cabin_access_logs.incident_id IS 'Сигнал';
+COMMENT ON COLUMN monitoring.cabin_access_logs.operator_id IS 'Диспетчер';
+COMMENT ON COLUMN monitoring.cabin_access_logs.reason IS 'Причина';
+COMMENT ON COLUMN monitoring.cabin_access_logs.started_at IS 'Начало';
+COMMENT ON COLUMN monitoring.cabin_access_logs.ended_at IS 'Конец';
+
+ALTER TABLE finance.fines
+    ADD COLUMN incident_id BIGINT UNIQUE REFERENCES monitoring.vehicle_incidents;
+CREATE UNIQUE INDEX one_overmileage ON finance.fines(contract_id) WHERE reason = 'overmileage';
+
+CREATE TABLE finance.payments (
+    id BIGINT GENERATED ALWAYS AS IDENTITY CONSTRAINT payments_pk PRIMARY KEY,
+    contract_id BIGINT CONSTRAINT payments_contract_id_fk REFERENCES rental.rental_contracts(id) NOT NULL,
+    fine_id BIGINT CONSTRAINT payments_fine_id_fk REFERENCES finance.fines(id),
+    amount NUMERIC(14,2) NOT NULL CONSTRAINT payments_amount_ck CHECK (amount > 0),
+    payment_date TIMESTAMPTZ NOT NULL DEFAULT now(),
+    payment_type TEXT NOT NULL CONSTRAINT payments_payment_type_ck CHECK (payment_type IN ('rent','overmileage','cargo_extra','fine')),
+    status TEXT NOT NULL CONSTRAINT payments_status_ck CHECK (status IN ('pending','paid','failed')),
+    CONSTRAINT fine_payment CHECK ((fine_id IS NOT NULL) = (payment_type IN ('overmileage','fine')))
+);
+COMMENT ON TABLE finance.payments IS 'Поступления';
+COMMENT ON COLUMN finance.payments.id IS 'Идентификатор записи';
+COMMENT ON COLUMN finance.payments.contract_id IS 'Договор';
+COMMENT ON COLUMN finance.payments.fine_id IS 'Погашаемый штраф';
+COMMENT ON COLUMN finance.payments.amount IS 'Сумма';
+COMMENT ON COLUMN finance.payments.payment_date IS 'Дата оплаты';
+COMMENT ON COLUMN finance.payments.payment_type IS 'Назначение';
+COMMENT ON COLUMN finance.payments.status IS 'Состояние';
+
+
 COMMIT;
